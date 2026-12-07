@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hyperliquid Funding & OI Scanner</title>
+<style>
+:root{--bg:#eef1f5;--panel:#fff;--ink:#14202b;--mute:#5d6b7a;--line:#d6dce4;--long:#b4540a;--short:#1658b8;--up:#12794a;--down:#b3261e;--chip:#e3e8ef}
+@media (prefers-color-scheme:dark){:root{--bg:#10171e;--panel:#18212b;--ink:#e6ecf2;--mute:#8a99a8;--line:#2a3643;--long:#f0a35e;--short:#6fa8f5;--up:#4cc38a;--down:#f07a73;--chip:#22303d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px;max-width:1100px;margin-inline:auto}
+h1{font-size:22px;margin:0 0 2px}
+h2{font-size:16px;margin:0 0 8px}
+.sub{color:var(--mute);margin:0 0 14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px}
+.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+label{display:flex;flex-direction:column;font-size:12px;color:var(--mute);gap:3px}
+input,select,button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+input{width:110px}
+button{cursor:pointer}
+button:hover{border-color:var(--mute)}
+button:focus-visible,input:focus-visible,select:focus-visible,th:focus-visible{outline:2px solid var(--short);outline-offset:2px}
+#status{font-size:13px;color:var(--mute);margin-top:10px}
+#status.err{color:var(--down)}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:640px}
+th,td{text-align:right;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
+th:first-child,td:first-child{text-align:left}
+th{font-size:12px;color:var(--mute);font-weight:600;cursor:pointer;user-select:none}
+td.sig,th.sig{text-align:left}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;background:var(--chip);font-size:12px;font-weight:600}
+.tag.L{color:var(--long)}.tag.S{color:var(--short)}
+.up{color:var(--up)}.down{color:var(--down)}.mute{color:var(--mute)}
+.rules li{margin-bottom:4px}
+.row-actions{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<h1>Hyperliquid funding & OI scanner</h1>
+<p class="sub">Reads public Hyperliquid perp data. Read-only: no wallet, no keys, no trading.</p>
+
+<div class="panel">
+  <div class="controls">
+    <label>Min open interest ($)<input id="minOI" type="number" min="0" step="100000"></label>
+    <label>Funding flag (annualized %)<input id="fund" type="number" min="0" step="10"></label>
+    <label>OI jump flag (%)<input id="oi" type="number" min="0" step="1"></label>
+    <label>OI compare window
+      <select id="win"><option value="15">15 min</option><option value="60">1 hour</option><option value="240">4 hours</option></select>
+    </label>
+    <button id="refresh">Refresh now</button>
+  </div>
+  <div id="status">Loading…</div>
+</div>
+
+<div class="panel">
+  <h2>Live scan</h2>
+  <div class="wrap">
+    <table id="scan">
+      <thead><tr>
+        <th data-k="coin" tabindex="0">Coin</th><th data-k="px" tabindex="0">Price</th>
+        <th data-k="ann" tabindex="0">Funding (annualized)</th><th data-k="oi" tabindex="0">Open interest</th>
+        <th data-k="oiD" tabindex="0">OI change</th><th data-k="d24" tabindex="0">24h price</th>
+        <th data-k="rank" tabindex="0" class="sig">Signal</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Flag log</h2>
+  <p class="sub" style="margin-bottom:10px">Every new flag is saved here with its price. The 1h, 4h and 24h columns fill in while this page stays open. Price change is raw, so you judge whether the flag was right.</p>
+  <div class="row-actions"><button id="csv">Download CSV</button><button id="clear">Clear log</button></div>
+  <div class="wrap">
+    <table id="logT">
+      <thead><tr><th>Time</th><th>Coin</th><th class="sig">Signal</th><th>Price at flag</th><th>Funding (ann.)</th><th>OI change</th><th>+1h</th><th>+4h</th><th>+24h</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel rules">
+  <h2>How the signals work</h2>
+  <ul>
+    <li><b>Funding</b> is hourly on Hyperliquid. The page multiplies it by 24 × 365 to show an annualized rate. Positive means longs pay shorts (crowded long). Negative means shorts pay longs (crowded short).</li>
+    <li><b>Funding high / negative:</b> annualized funding is beyond your funding flag, in either direction.</li>
+    <li><b>OI spike:</b> open interest (in USD) rose by at least your OI flag over the compare window.</li>
+    <li><b>Crowded long / short:</b> both of the above at once. This is the strongest signal here.</li>
+    <li>Coins under your minimum open interest are hidden to cut thin-market noise.</li>
+    <li>OI change needs a baseline. The page saves a snapshot every 5 minutes in your browser, so OI change shows "…" until enough time has passed. Funding flags work immediately.</li>
+    <li>A flag is not a trade signal. It says positioning is stretched, not which way price goes next.</li>
+  </ul>
+</div>
+
+<script>
+const API='https://api.hyperliquid.xyz/info';
+const K={snap:'hlscan_snaps',log:'hlscan_log',set:'hlscan_settings'};
+const $=s=>document.querySelector(s);
+const load=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+let S=Object.assign({minOI:1000000,fund:80,oi:5,win:60},load(K.set,{}));
+let snaps=load(K.snap,[]),log=load(K.log,[]),rows=[],lastData=null,sortKey='rank',sortDir=-1;
+
+const fmtUSD=n=>n>=1e9?'$'+(n/1e9).toFixed(2)+'B':n>=1e6?'$'+(n/1e6).toFixed(2)+'M':'$'+(n/1e3).toFixed(0)+'K';
+const fmtPx=p=>p>=100?p.toFixed(2):p>=1?p.toFixed(3):p>=0.01?p.toFixed(5):p.toPrecision(3);
+const pct=(n,d=2)=>n==null?'<span class="mute">…</span>':'<span class="'+(n>=0?'up':'down')+'">'+(n>=0?'+':'')+n.toFixed(d)+'%</span>';
+
+async function fetchData(){
+  const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'metaAndAssetCtxs'})});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  const [meta,ctx]=await r.json();
+  return meta.universe.map((u,i)=>{
+    const c=ctx[i];if(!c||u.isDelisted)return null;
+    const px=+c.markPx,f=+c.funding,prev=+c.prevDayPx;
+    if(!(px>0)||!isFinite(f))return null;
+    return{coin:u.name,px,oi:+c.openInterest*px,ann:f*24*365*100,d24:prev>0?(px/prev-1)*100:null};
+  }).filter(Boolean);
+}
+
+function baseline(now,winMin){
+  const target=now-winMin*60000;let best=null;
+  for(const s of snaps){if(!best||Math.abs(s.t-target)<Math.abs(best.t-target))best=s}
+  if(!best||now-best.t<winMin*60000*0.6)return null;
+  return best;
+}
+
+function takeSnapshot(data,now){
+  const last=snaps[snaps.length-1];
+  if(last&&now-last.t<295000)return;
+  const d={};data.forEach(r=>{if(r.oi>=100000)d[r.coin]=[Math.round(r.oi),r.px]});
+  snaps.push({t:now,d});
+  snaps=snaps.filter(s=>now-s.t<=6*3600000);
+  save(K.snap,snaps);
+}
+
+function analyze(data,now){
+  const b=baseline(now,S.win);
+  rows=data.filter(r=>r.oi>=S.minOI).map(r=>{
+    let oiD=null;
+    if(b&&b.d[r.coin]&&b.d[r.coin][0]>0)oiD=(r.oi/b.d[r.coin][0]-1)*100;
+    const fHit=Math.abs(r.ann)>=S.fund,oHit=oiD!==null&&oiD>=S.oi;
+    let sig='',side='';
+    if(fHit&&oHit){sig=r.ann>0?'Crowded long':'Crowded short';side=r.ann>0?'L':'S'}
+    else if(fHit){sig=r.ann>0?'Funding high':'Funding negative';side=r.ann>0?'L':'S'}
+    else if(oHit){sig='OI spike'}
+    return{...r,oiD,sig,side,rank:((fHit?1:0)+(oHit?1:0))*1e6+Math.abs(r.ann)};
+  });
+  return !!b;
+}
+
+function updateLog(data,now){
+  const px={};data.forEach(r=>px[r.coin]=r.px);
+  rows.forEach(r=>{
+    if(!r.sig)return;
+    const dup=log.some(e=>e.coin===r.coin&&e.sig===r.sig&&now-e.t<4*3600000);
+    if(!dup)log.unshift({t:now,coin:r.coin,sig:r.sig,side:r.side,px:r.px,ann:r.ann,oiD:r.oiD,p1:null,p4:null,p24:null});
+  });
+  const H=3600000;
+  log.forEach(e=>{
+    const age=now-e.t,p=px[e.coin];
+    [['p1',1,1.5],['p4',4,5],['p24',24,26]].forEach(([k,lo,hi])=>{
+      if(e[k]===null){
+        if(age>=hi*H)e[k]=false;
+        else if(age>=lo*H&&p)e[k]=p;
+      }
+    });
+  });
+  log=log.slice(0,300);
+  save(K.log,log);
+}
+
+function render(hasBase){
+  const sorted=[...rows].sort((a,b)=>{
+    const x=a[sortKey],y=b[sortKey];
+    if(x==null)return 1;if(y==null)return -1;
+    return(typeof x==='string'?x.localeCompare(y):x-y)*sortDir;
+  });
+  $('#scan tbody').innerHTML=sorted.map(r=>`<tr>
+    <td><b>${esc(r.coin)}</b></td><td>${fmtPx(r.px)}</td>
+    <td>${pct(r.ann,1)}</td><td>${fmtUSD(r.oi)}</td>
+    <td>${r.oiD==null?'<span class="mute">…</span>':pct(r.oiD,1)}</td>
+    <td>${pct(r.d24,1)}</td>
+    <td class="sig">${r.sig?`<span class="tag ${r.side}">${esc(r.sig)}</span>`:''}</td></tr>`).join('')
+    ||'<tr><td colspan="7" class="mute">No coins above your minimum open interest.</td></tr>';
+  const chg=(e,k)=>e[k]===null?'<span class="mute">…</span>':e[k]===false?'<span class="mute">n/a</span>':pct((e[k]/e.px-1)*100,2);
+  $('#logT tbody').innerHTML=log.map(e=>`<tr>
+    <td>${new Date(e.t).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}</td>
+    <td><b>${esc(e.coin)}</b></td><td class="sig"><span class="tag ${e.side}">${esc(e.sig)}</span></td>
+    <td>${fmtPx(e.px)}</td><td>${pct(e.ann,1)}</td><td>${e.oiD==null?'<span class="mute">…</span>':pct(e.oiD,1)}</td>
+    <td>${chg(e,'p1')}</td><td>${chg(e,'p4')}</td><td>${chg(e,'p24')}</td></tr>`).join('')
+    ||'<tr><td colspan="9" class="mute">No flags yet. They appear here as the scanner finds them.</td></tr>';
+}
+
+function setStatus(msg,err){const s=$('#status');s.textContent=msg;s.className=err?'err':''}
+
+async function tick(){
+  try{
+    const data=await fetchData(),now=Date.now();
+    lastData=data;takeSnapshot(data,now);
+    const hasBase=analyze(data,now);updateLog(data,now);render(hasBase);
+    const n=rows.filter(r=>r.sig).length;
+    setStatus(`Updated ${new Date(now).toLocaleTimeString()}. ${rows.length} coins shown, ${n} flagged. `+(hasBase?'':'OI change is still collecting a baseline. Keep this page open. ')+'Auto-refresh every 60 seconds.');
+  }catch(e){
+    setStatus('Could not load Hyperliquid data ('+e.message+'). Check your connection and press Refresh now. If this keeps happening on GitHub Pages, tell Claude: the browser may be blocking the request and a small proxy is needed.',true);
+  }
+}
+
+function rerender(){
+  if(!lastData)return;
+  const now=Date.now();render(analyze(lastData,now));
+}
+
+['minOI','fund','oi','win'].forEach(id=>{
+  const el=$('#'+id);el.value=S[id];
+  el.addEventListener('change',()=>{
+    const v=+el.value;if(!(v>=0))return;
+    S[id]=v;save(K.set,S);rerender();
+  });
+});
+$('#refresh').onclick=tick;
+$('#clear').onclick=()=>{if(confirm('Clear the whole flag log?')){log=[];save(K.log,log);render(true)}};
+$('#csv').onclick=()=>{
+  const h=['time','coin','signal','price_at_flag','funding_annualized_pct','oi_change_pct','price_1h','price_4h','price_24h'];
+  const v=x=>x===null||x===false||x===undefined?'':x;
+  const lines=[h.join(',')].concat(log.map(e=>[new Date(e.t).toISOString(),e.coin,e.sig,e.px,e.ann.toFixed(2),v(e.oiD==null?null:e.oiD.toFixed(2)),v(e.p1),v(e.p4),v(e.p24)].join(',')));
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv'}));
+  a.download='hl-scanner-log.csv';a.click();
+};
+document.querySelectorAll('#scan th').forEach(th=>{
+  const go=()=>{const k=th.dataset.k;if(sortKey===k)sortDir*=-1;else{sortKey=k;sortDir=k==='coin'?1:-1}render(true)};
+  th.addEventListener('click',go);
+  th.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go()}});
+});
+
+tick();
+setInterval(tick,60000);
+</script>
+</body>
+</html>
