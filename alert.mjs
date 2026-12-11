@@ -1,6 +1,7 @@
 // Hyperliquid scanner -> Telegram. Runs on GitHub Actions (Node 20).
 // v3: more signals, a ready-to-edit post draft, and a chart on every flag.
 import fs from 'node:fs';
+import { execSync } from 'node:child_process';
 
 const TOKEN = process.env.TELEGRAM_TOKEN;
 const CHAT = process.env.TELEGRAM_CHAT_ID;
@@ -186,12 +187,30 @@ function svgBars(sp) {
   return svgFrame(W, Hh, inner, sp.sub, sp.title);
 }
 
-async function renderPng(svg) {
+let renderErr = '', installTried = false, engine = 'none';
+async function loadResvg() {
   try {
-    const { Resvg } = await import('@resvg/resvg-js');
-    return new Resvg(svg, { fitTo: { mode: 'width', value: 1000 },
+    const m = await import('@resvg/resvg-js');
+    return m.Resvg || (m.default && m.default.Resvg) || null;
+  } catch (e) { renderErr = String(e.message).split('\n')[0].slice(0, 140); return null; }
+}
+async function renderPng(svg) {
+  let Resvg = await loadResvg();
+  if (!Resvg && !installTried) { // install the chart tool ourselves, no workflow edit needed
+    installTried = true;
+    try { execSync('sudo -n apt-get install -y fonts-dejavu-core', { stdio: 'ignore', timeout: 60000 }); } catch {}
+    try {
+      execSync('npm install --no-save --no-audit --no-fund @resvg/resvg-js@2.6.2', { stdio: 'ignore', timeout: 120000 });
+      Resvg = await loadResvg();
+    } catch (e) { renderErr = 'install failed: ' + String(e.message).split('\n')[0].slice(0, 100); }
+  }
+  if (!Resvg) { engine = 'fallback'; return null; }
+  try {
+    const png = new Resvg(svg, { fitTo: { mode: 'width', value: 1000 },
       font: { loadSystemFonts: true, defaultFontFamily: 'DejaVu Sans Mono' } }).render().asPng();
-  } catch (e) { console.error('resvg unavailable, using fallback chart:', e.message); return null; }
+    engine = 'custom';
+    return png;
+  } catch (e) { renderErr = 'render failed: ' + String(e.message).slice(0, 120); engine = 'fallback'; return null; }
 }
 // END CHART
 
@@ -376,6 +395,7 @@ try {
     await sendText('Test: your Hyperliquid alert bot is connected. Sending one sample post with a chart (not logged).');
     const top = coins.filter(c => c.oi >= C.minOI).sort((a, b) => Math.abs(b.ann) - Math.abs(a.ann))[0];
     if (top) await sendItem({ c: top, oiD: null, pc: null, type: top.ann >= 0 ? 'fund-high' : 'fund-neg' }, 'SAMPLE');
+    await sendText(engine === 'custom' ? 'Chart engine: custom (new look).' : `Chart engine: fallback (old look). Reason: ${renderErr || 'unknown'}`);
   }
   for (const it of picked) {
     await sendItem(it);
