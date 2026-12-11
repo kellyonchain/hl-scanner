@@ -307,32 +307,37 @@ function draft(it) {
   if (it.type === 'cluster') {
     const m = it.members, n = it.all.length;
     const lo = Math.min(...it.all.map(x => x.oiD)).toFixed(0), hi = Math.max(...it.all.map(x => x.oiD)).toFixed(0);
-    const list2 = m.map(x => `${x.c.coin} ${sgn(x.oiD)}`).join(', ');
+    const names = m.map(x => `${x.c.coin} ${sgn(x.oiD)}`).join(', ');
     const calm = it.all.filter(x => Math.abs(x.c.ann - NEUTRAL) < 15).length;
     const up = it.all.filter(x => x.c.d24 != null && x.c.d24 > 0).length;
-    return `${n} Hyperliquid coins saw open interest jump ${lo}% to ${hi}% in about ${baseMin} minutes.\n\n${list2}.\n\n` +
-      `Funding is still near normal on ${calm} of ${n}, and ${up} of ${n} are up over 24h.\n\nLogging all ${n}. I'll check back at 4h and 24h.`;
+    return `${n} Hyperliquid coins saw open interest jump ${lo}% to ${hi}% in about ${baseMin} minutes.\n\n${names}.\n\n` +
+      `Funding is still near normal on ${calm} of ${n}, and ${up} of ${n} are up over 24h.`;
   }
   const { c, oiD, pc, type } = it;
-  const mult = (Math.abs(c.ann) / NEUTRAL).toFixed(1);
-  const d24 = c.d24 == null ? '' : ` Price is ${c.d24 >= 0 ? 'up' : 'down'} ${Math.abs(c.d24).toFixed(1)}% in 24h.`;
-  const tail = `Flagged at ${fmtPx(c.px)}. I'll check back at 4h and 24h.`;
-  const oiPart = oiD !== null && oiD >= C.oiJump ? `, and open interest is up ${oiD.toFixed(1)}% in ${baseMin}m` : '';
-  const fundPhrase = Math.abs(c.ann - NEUTRAL) < 15 ? 'still near normal' : `${Math.round(c.ann)}% annualized`;
+  const v = (c.coin.charCodeAt(0) + Math.floor(now / H)) % 2; // alternate wording so posts don't all read the same
+  const ann = Math.round(c.ann), annAbs = Math.abs(ann), mult = (Math.abs(c.ann) / NEUTRAL).toFixed(1);
+  const px24 = c.d24 == null ? '' : `Price is ${c.d24 >= 0 ? 'up' : 'down'} ${Math.abs(c.d24).toFixed(1)}% in 24h.`;
+  const oiLine = oiD !== null && oiD >= C.oiJump
+    ? `Open interest is ${fmtUSD(c.oi)}, up ${oiD.toFixed(1)}% in ${baseMin}m.` : `Open interest is ${fmtUSD(c.oi)}.`;
+  const para2 = [oiLine, px24].filter(Boolean).join(' ');
+  const fundPhrase = Math.abs(c.ann - NEUTRAL) < 15 ? 'still near normal' : `${ann}% annualized`;
   switch (type) {
     case 'fund-high': case 'crowded-long':
-      return `${c.coin} funding on Hyperliquid is ${Math.round(c.ann)}% annualized, ${mult}x the normal rate.\n\nLongs are paying shorts to stay in${oiPart}.${d24}\n\n${tail}`;
+      return v ? `Longs are paying ${annAbs}% a year to hold ${c.coin} on Hyperliquid. Normal is around 11%.\n\n${para2}`
+               : `${c.coin} funding on Hyperliquid is ${ann}% annualized, ${mult}x the normal rate.\n\nLongs are paying shorts to hold. ${para2}`;
     case 'fund-neg': case 'crowded-short':
-      return `${c.coin} funding on Hyperliquid is ${Math.round(c.ann)}% annualized, ${mult}x the normal rate.\n\nShorts are paying longs to stay in${oiPart}.${d24}\n\n${tail}`;
+      return v ? `Shorts are paying ${annAbs}% a year to hold ${c.coin} on Hyperliquid. Normally it's longs paying, around 11%.\n\n${para2}`
+               : `${c.coin} funding on Hyperliquid is ${ann}% annualized, ${mult}x the normal rate.\n\nShorts are paying longs to hold. ${para2}`;
     case 'oi-spike':
-      return `${c.coin} open interest on Hyperliquid jumped ${oiD.toFixed(1)}% in ${baseMin} minutes to ${fmtUSD(c.oi)}.\n\nFunding is ${fundPhrase}.${d24}\n\n${tail}`;
+      return v ? `${fmtUSD(c.oi)} of open interest on ${c.coin} now, up ${oiD.toFixed(1)}% in the last ${baseMin} minutes.\n\nFunding is ${fundPhrase}. ${px24}`
+               : `${c.coin} open interest on Hyperliquid is up ${oiD.toFixed(1)}% in ${baseMin} minutes, to ${fmtUSD(c.oi)}.\n\nFunding is ${fundPhrase}. ${px24}`;
     case 'close-short':
-      return `${c.coin} is up ${pc.toFixed(1)}% in ${baseMin} minutes while open interest fell ${Math.abs(oiD).toFixed(1)}% to ${fmtUSD(c.oi)}.\n\nThat usually means shorts closing out, not new longs coming in.\n\n${tail}`;
+      return `${c.coin} is up ${pc.toFixed(1)}% in ${baseMin} minutes while open interest fell ${Math.abs(oiD).toFixed(1)}% to ${fmtUSD(c.oi)}.\n\nUsually that's shorts closing, not new longs coming in.`;
     case 'close-long':
-      return `${c.coin} is down ${Math.abs(pc).toFixed(1)}% in ${baseMin} minutes while open interest fell ${Math.abs(oiD).toFixed(1)}% to ${fmtUSD(c.oi)}.\n\nThat usually means longs closing out or getting liquidated.\n\n${tail}`;
+      return `${c.coin} is down ${Math.abs(pc).toFixed(1)}% in ${baseMin} minutes while open interest fell ${Math.abs(oiD).toFixed(1)}% to ${fmtUSD(c.oi)}.\n\nUsually that's longs closing out or getting liquidated.`;
     case 'flip-pos': case 'flip-neg':
-      return `${c.coin} funding on Hyperliquid flipped from ${Math.round(it.bFund)}% to ${Math.round(c.ann)}% annualized in about ${baseMin} minutes.\n\n` +
-        `${c.ann > 0 ? 'Longs now pay shorts' : 'Shorts now pay longs'}, so the crowded side changed.${d24}\n\n${tail}`;
+      return `${c.coin} funding on Hyperliquid flipped from ${Math.round(it.bFund)}% to ${ann}% annualized in about ${baseMin} minutes.\n\n` +
+        `${c.ann > 0 ? 'Longs now pay shorts.' : 'Shorts now pay longs.'} ${px24}`;
   }
   return '';
 }
@@ -419,7 +424,7 @@ try {
     await sendText('Outcomes\n\n' + due.map(({ f, k }) => {
       const v = f[k], h = f[k + 'h'];
       return `${f.coin} (${LABEL[f.type] || f.type}) flagged at ${fmtPx(f.px)}\n${h}h later: ${sgn(v)} since flag\n` +
-        `Draft: ${f.coin} update. Flagged at ${fmtPx(f.px)}, ${h} hours later it's ${v >= 0 ? 'up' : 'down'} ${Math.abs(v).toFixed(1)}%.`;
+        `Draft: ${f.coin}, flagged at ${fmtPx(f.px)}. ${h} hours on it's ${v >= 0 ? 'up' : 'down'} ${Math.abs(v).toFixed(1)}%.`;
     }).join('\n\n'));
   }
   if (recapText) {
