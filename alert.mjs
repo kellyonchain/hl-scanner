@@ -129,15 +129,15 @@ function svgFrame(W, Hh, inner, sub, title) {
     `<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${ACC2}" stop-opacity="0.20"/>` +
     `<stop offset="1" stop-color="${ACC2}" stop-opacity="0"/></linearGradient></defs>` +
     `<rect width="${W}" height="${Hh}" fill="${BG}"/>` +
-    `<text x="40" y="58" font-family="${FONT}" font-size="28" font-weight="700" fill="${INK}">${xesc(title)}</text>` +
-    `<text x="40" y="88" font-family="${FONT}" font-size="16" fill="${DIM}">${xesc(sub)}</text>` +
+    `<text x="40" y="64" font-family="${FONT}" font-size="34" font-weight="700" fill="${INK}">${xesc(title)}</text>` +
+    `<text x="40" y="100" font-family="${FONT}" font-size="20" fill="${DIM}">${xesc(sub)}</text>` +
     inner +
-    `<text x="40" y="${Hh - 22}" font-family="${FONT}" font-size="14" fill="${DIM}">@kelly_onchain</text>` +
-    `<text x="${W - 40}" y="${Hh - 22}" text-anchor="end" font-family="${FONT}" font-size="14" fill="${DIM}">data: hyperliquid</text></svg>`;
+    `<text x="40" y="${Hh - 24}" font-family="${FONT}" font-size="18" fill="${DIM}">@kelly_onchain</text>` +
+    `<text x="${W - 40}" y="${Hh - 24}" text-anchor="end" font-family="${FONT}" font-size="18" fill="${DIM}">data: hyperliquid</text></svg>`;
 }
 
 function svgLine(sp) {
-  const W = 1000, Hh = 580, L = 40, R = 860, T = 130, B = 480;
+  const W = 1000, Hh = 640, L = 40, R = 810, T = 150, B = 510;
   const pts = sp.points, cs = pts.map(p => p.c);
   let lo = Math.min(...cs, sp.flagPx), hi = Math.max(...cs, sp.flagPx);
   const pad = (hi - lo) * 0.12 || hi * 0.01; lo -= pad; hi += pad;
@@ -147,42 +147,44 @@ function svgLine(sp) {
   for (let k = 0; k <= 3; k++) {
     const yy = T + (B - T) * k / 3, val = hi - (hi - lo) * k / 3;
     g += `<line x1="${L}" y1="${yy}" x2="${R}" y2="${yy}" stroke="${LINEC}" stroke-width="1"/>` +
-         `<text x="${R + 14}" y="${yy + 5}" font-family="${FONT}" font-size="14" fill="${DIM}">${axisFmt(val)}</text>`;
+         `<text x="${R + 16}" y="${yy + 6}" font-family="${FONT}" font-size="18" fill="${DIM}">${axisFmt(val)}</text>`;
   }
   const d = pts.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(p.c).toFixed(1)}`).join(' ');
   const area = `${d} L${X(pts.length - 1).toFixed(1)},${B} L${L},${B} Z`;
   const last = pts.length - 1, fy = Y(sp.flagPx);
-  // callout box goes on whichever side the line stays out of
-  const rows = sp.callout || [], bw = 290, bh = 24 + rows.length * 28;
-  const crowd = (x0, x1) => pts.filter((_, i) => X(i) >= x0 && X(i) <= x1 && Y(pts[i].c) < T + bh + 16).length;
-  const bx = crowd(R - bw - 10, R) <= crowd(L + 10, L + bw + 10) ? R - bw - 10 : L + 10, by = T + 10;
-  let box = `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="8" fill="#12161c" stroke="#272e39"/>`;
+  // callout box: try six spots and use one the price line does not touch
+  const rows = sp.callout || [], bw = 340, rowH = 36, bh = 36 + Math.max(rows.length - 1, 0) * rowH + 24;
+  const spots = [[R - bw - 12, T + 10], [L + 12, T + 10], [R - bw - 12, B - bh - 10], [L + 12, B - bh - 10],
+                 [(L + R - bw) / 2, T + 10], [(L + R - bw) / 2, B - bh - 10]];
+  const hits = ([sx, sy]) => pts.filter((p, i) => X(i) >= sx - 14 && X(i) <= sx + bw + 14 && Y(p.c) >= sy - 14 && Y(p.c) <= sy + bh + 14).length;
+  const [bx, by] = spots.map(s2 => [s2, hits(s2)]).sort((a, b) => a[1] - b[1])[0][0];
+  let box = `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="10" fill="#12161c" stroke="#272e39"/>`;
   rows.forEach((r, i) => {
-    const ry = by + 32 + i * 28;
-    box += `<text x="${bx + 16}" y="${ry}" font-family="${FONT}" font-size="14" fill="${DIM}">${xesc(r[0])}</text>` +
-           `<text x="${bx + bw - 16}" y="${ry}" text-anchor="end" font-family="${FONT}" font-size="15" font-weight="700" fill="${INK}">${xesc(r[1])}</text>`;
+    const ry = by + 36 + i * rowH;
+    box += `<text x="${bx + 18}" y="${ry}" font-family="${FONT}" font-size="17" fill="${DIM}">${xesc(r[0])}</text>` +
+           `<text x="${bx + bw - 18}" y="${ry}" text-anchor="end" font-family="${FONT}" font-size="19" font-weight="700" fill="${INK}">${xesc(r[1])}</text>`;
   });
-  const xl = (i, a) => `<text x="${X(i).toFixed(1)}" y="${B + 32}" text-anchor="${a}" font-family="${FONT}" font-size="14" fill="${DIM}">${hhmm(pts[i].t)}</text>`;
+  const xl = (i, a) => `<text x="${X(i).toFixed(1)}" y="${B + 36}" text-anchor="${a}" font-family="${FONT}" font-size="18" fill="${DIM}">${hhmm(pts[i].t)}</text>`;
   return svgFrame(W, Hh,
     g + `<path d="${area}" fill="url(#g)"/>` +
     `<line x1="${L}" y1="${fy}" x2="${R}" y2="${fy}" stroke="${ACC2}" stroke-opacity="0.45" stroke-dasharray="4 7"/>` +
-    `<path d="${d}" fill="none" stroke="${ACC2}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>` +
-    `<circle cx="${X(last)}" cy="${Y(pts[last].c)}" r="13" fill="${ACC2}" fill-opacity="0.22"/>` +
-    `<circle cx="${X(last)}" cy="${Y(pts[last].c)}" r="6" fill="${ACC2}"/>` +
+    `<path d="${d}" fill="none" stroke="${ACC2}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>` +
+    `<circle cx="${X(last)}" cy="${Y(pts[last].c)}" r="15" fill="${ACC2}" fill-opacity="0.22"/>` +
+    `<circle cx="${X(last)}" cy="${Y(pts[last].c)}" r="7" fill="${ACC2}"/>` +
     box + xl(0, 'start') + xl(Math.floor(last / 2), 'middle') + xl(last, 'end') +
-    `<text x="${R}" y="${B + 54}" text-anchor="end" font-family="${FONT}" font-size="12" fill="${DIM}">utc</text>`,
+    `<text x="${R}" y="${B + 60}" text-anchor="end" font-family="${FONT}" font-size="15" fill="${DIM}">utc</text>`,
     sp.sub, sp.title);
 }
 
 function svgBars(sp) {
-  const W = 1000, rows = sp.rows, rh = 62, T = 130, Hh = T + rows.length * rh + 70;
-  const max = Math.max(...rows.map(r => r[1]), 1), x0 = 190, bwMax = 640;
+  const W = 1000, rows = sp.rows, rh = 74, T = 150, Hh = T + rows.length * rh + 80;
+  const max = Math.max(...rows.map(r => r[1]), 1), x0 = 210, bwMax = 600;
   let inner = '';
   rows.forEach((r, i) => {
     const yy = T + i * rh, w = Math.max(6, bwMax * r[1] / max);
-    inner += `<text x="40" y="${yy + 28}" font-family="${FONT}" font-size="22" font-weight="700" fill="${INK}">${xesc(r[0])}</text>` +
-             `<rect x="${x0}" y="${yy + 6}" width="${w.toFixed(1)}" height="32" rx="4" fill="${ACC2}"/>` +
-             `<text x="${(x0 + w + 14).toFixed(1)}" y="${yy + 30}" font-family="${FONT}" font-size="20" fill="${INK}">${r[1] >= 0 ? '+' : ''}${r[1].toFixed(1)}%</text>`;
+    inner += `<text x="40" y="${yy + 34}" font-family="${FONT}" font-size="26" font-weight="700" fill="${INK}">${xesc(r[0])}</text>` +
+             `<rect x="${x0}" y="${yy + 8}" width="${w.toFixed(1)}" height="38" rx="5" fill="${ACC2}"/>` +
+             `<text x="${(x0 + w + 16).toFixed(1)}" y="${yy + 36}" font-family="${FONT}" font-size="24" fill="${INK}">${r[1] >= 0 ? '+' : ''}${r[1].toFixed(1)}%</text>`;
   });
   return svgFrame(W, Hh, inner, sp.sub, sp.title);
 }
