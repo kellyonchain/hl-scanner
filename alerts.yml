@@ -1,0 +1,62 @@
+name: HL alerts
+
+on:
+  schedule:
+    - cron: '7,17,27,37,47,57 * * * *'
+  workflow_dispatch:
+    inputs:
+      test:
+        description: 'Send a test message'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hl-alerts
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Load saved state
+        run: |
+          mkdir -p state
+          if git ls-remote --exit-code --heads origin state >/dev/null 2>&1; then
+            git fetch origin state --depth=1
+            git show FETCH_HEAD:state.json > state/state.json || true
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install chart tools
+        run: |
+          sudo apt-get install -y fonts-dejavu-core >/dev/null 2>&1 || true
+          npm install --no-save --no-audit --no-fund @resvg/resvg-js@2.6.2 || true
+
+      - name: Run scanner
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TEST_MSG: ${{ github.event.inputs.test }}
+        run: node alert.mjs
+
+      - name: Save state
+        if: always()
+        run: |
+          if [ -f state/state.json ]; then
+            git config --global user.name "hl-alerts"
+            git config --global user.email "hl-alerts@users.noreply.github.com"
+            cd state
+            git init -q
+            git checkout -q -b state
+            git add state.json
+            git commit -q -m "state"
+            git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" state
+          fi
