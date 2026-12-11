@@ -115,6 +115,86 @@ async function chartPng(cfg) {
   return Buffer.from(await r.arrayBuffer());
 }
 
+// BEGIN CHART
+// Custom charts: drawn as SVG, turned into PNG by resvg. Falls back to QuickChart if resvg is missing.
+const FONT = "DejaVu Sans Mono, Liberation Mono, Menlo, monospace";
+const BG = '#0d1015', INK = '#f1f3f5', DIM = '#7d8794', LINEC = '#1b212a', ACC2 = '#e8a33d';
+const xesc = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const axisFmt = v => v >= 100 ? v.toFixed(1) : v >= 1 ? v.toFixed(3) : v.toPrecision(3);
+const hhmm = t => new Date(t).toISOString().slice(11, 16);
+
+function svgFrame(W, Hh, inner, sub, title) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${Hh}" viewBox="0 0 ${W} ${Hh}">` +
+    `<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${ACC2}" stop-opacity="0.20"/>` +
+    `<stop offset="1" stop-color="${ACC2}" stop-opacity="0"/></linearGradient></defs>` +
+    `<rect width="${W}" height="${Hh}" fill="${BG}"/>` +
+    `<text x="40" y="58" font-family="${FONT}" font-size="28" font-weight="700" fill="${INK}">${xesc(title)}</text>` +
+    `<text x="40" y="88" font-family="${FONT}" font-size="16" fill="${DIM}">${xesc(sub)}</text>` +
+    inner +
+    `<text x="40" y="${Hh - 22}" font-family="${FONT}" font-size="14" fill="${DIM}">@kelly_onchain</text>` +
+    `<text x="${W - 40}" y="${Hh - 22}" text-anchor="end" font-family="${FONT}" font-size="14" fill="${DIM}">data: hyperliquid</text></svg>`;
+}
+
+function svgLine(sp) {
+  const W = 1000, Hh = 580, L = 40, R = 860, T = 130, B = 480;
+  const pts = sp.points, cs = pts.map(p => p.c);
+  let lo = Math.min(...cs, sp.flagPx), hi = Math.max(...cs, sp.flagPx);
+  const pad = (hi - lo) * 0.12 || hi * 0.01; lo -= pad; hi += pad;
+  const X = i => L + (R - L) * i / (pts.length - 1);
+  const Y = v => B - (B - T) * (v - lo) / (hi - lo);
+  let g = '';
+  for (let k = 0; k <= 3; k++) {
+    const yy = T + (B - T) * k / 3, val = hi - (hi - lo) * k / 3;
+    g += `<line x1="${L}" y1="${yy}" x2="${R}" y2="${yy}" stroke="${LINEC}" stroke-width="1"/>` +
+         `<text x="${R + 14}" y="${yy + 5}" font-family="${FONT}" font-size="14" fill="${DIM}">${axisFmt(val)}</text>`;
+  }
+  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(p.c).toFixed(1)}`).join(' ');
+  const area = `${d} L${X(pts.length - 1).toFixed(1)},${B} L${L},${B} Z`;
+  const last = pts.length - 1, fy = Y(sp.flagPx);
+  // callout box goes on whichever side the line stays out of
+  const rows = sp.callout || [], bw = 290, bh = 24 + rows.length * 28;
+  const crowd = (x0, x1) => pts.filter((_, i) => X(i) >= x0 && X(i) <= x1 && Y(pts[i].c) < T + bh + 16).length;
+  const bx = crowd(R - bw - 10, R) <= crowd(L + 10, L + bw + 10) ? R - bw - 10 : L + 10, by = T + 10;
+  let box = `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="8" fill="#12161c" stroke="#272e39"/>`;
+  rows.forEach((r, i) => {
+    const ry = by + 32 + i * 28;
+    box += `<text x="${bx + 16}" y="${ry}" font-family="${FONT}" font-size="14" fill="${DIM}">${xesc(r[0])}</text>` +
+           `<text x="${bx + bw - 16}" y="${ry}" text-anchor="end" font-family="${FONT}" font-size="15" font-weight="700" fill="${INK}">${xesc(r[1])}</text>`;
+  });
+  const xl = (i, a) => `<text x="${X(i).toFixed(1)}" y="${B + 32}" text-anchor="${a}" font-family="${FONT}" font-size="14" fill="${DIM}">${hhmm(pts[i].t)}</text>`;
+  return svgFrame(W, Hh,
+    g + `<path d="${area}" fill="url(#g)"/>` +
+    `<line x1="${L}" y1="${fy}" x2="${R}" y2="${fy}" stroke="${ACC2}" stroke-opacity="0.45" stroke-dasharray="4 7"/>` +
+    `<path d="${d}" fill="none" stroke="${ACC2}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>` +
+    `<circle cx="${X(last)}" cy="${Y(pts[last].c)}" r="13" fill="${ACC2}" fill-opacity="0.22"/>` +
+    `<circle cx="${X(last)}" cy="${Y(pts[last].c)}" r="6" fill="${ACC2}"/>` +
+    box + xl(0, 'start') + xl(Math.floor(last / 2), 'middle') + xl(last, 'end') +
+    `<text x="${R}" y="${B + 54}" text-anchor="end" font-family="${FONT}" font-size="12" fill="${DIM}">utc</text>`,
+    sp.sub, sp.title);
+}
+
+function svgBars(sp) {
+  const W = 1000, rows = sp.rows, rh = 62, T = 130, Hh = T + rows.length * rh + 70;
+  const max = Math.max(...rows.map(r => r[1]), 1), x0 = 190, bwMax = 640;
+  let inner = '';
+  rows.forEach((r, i) => {
+    const yy = T + i * rh, w = Math.max(6, bwMax * r[1] / max);
+    inner += `<text x="40" y="${yy + 28}" font-family="${FONT}" font-size="22" font-weight="700" fill="${INK}">${xesc(r[0])}</text>` +
+             `<rect x="${x0}" y="${yy + 6}" width="${w.toFixed(1)}" height="32" rx="4" fill="${ACC2}"/>` +
+             `<text x="${(x0 + w + 14).toFixed(1)}" y="${yy + 30}" font-family="${FONT}" font-size="20" fill="${INK}">${r[1] >= 0 ? '+' : ''}${r[1].toFixed(1)}%</text>`;
+  });
+  return svgFrame(W, Hh, inner, sp.sub, sp.title);
+}
+
+async function renderPng(svg) {
+  try {
+    const { Resvg } = await import('@resvg/resvg-js');
+    return new Resvg(svg, { fitTo: { mode: 'width', value: 1000 },
+      font: { loadSystemFonts: true, defaultFontFamily: 'DejaVu Sans Mono' } }).render().asPng();
+  } catch (e) { console.error('resvg unavailable, using fallback chart:', e.message); return null; }
+}
+// END CHART
+
 // ---------- Hyperliquid data ----------
 const now = Date.now();
 const r0 = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -237,22 +317,35 @@ function draft(it) {
 }
 async function chartFor(it) {
   if (it.type === 'cluster') {
-    return barCfg(`Open interest change, last ~${baseMin} min`, `${it.all.length} coins · Hyperliquid`,
-      it.members.map(x => x.c.coin), it.members.map(x => +x.oiD.toFixed(1)));
+    const labels = it.members.map(x => x.c.coin), vals = it.members.map(x => +x.oiD.toFixed(1));
+    return {
+      spec: { kind: 'bars', title: `OI jumped on ${it.all.length} coins in ~${baseMin} min`,
+        sub: 'change in open interest · hyperliquid', rows: labels.map((l, i) => [l, vals[i]]) },
+      cfg: barCfg(`Open interest change, last ~${baseMin} min`, `${it.all.length} coins · Hyperliquid`, labels, vals)
+    };
   }
   const cs = await candles(it.c.coin);
   if (cs.length < 4) return null;
-  const sub = `${LABEL[it.type].toLowerCase()} · funding ${Math.round(it.c.ann)}% · OI ${fmtUSD(it.c.oi)}` +
-    (it.oiD == null ? '' : ` (${sgn(it.oiD)})`);
-  return lineCfg(`${it.c.coin} price, last ${C.chartHours}h`, sub,
-    cs.map(x => new Date(x.t).toISOString().slice(11, 16)), cs.map(x => x.c));
+  const sub = `${LABEL[it.type].toLowerCase()} · flagged ${utc(now).toLowerCase()}`;
+  return {
+    spec: { kind: 'line', title: `${it.c.coin} price, last ${C.chartHours}h`, sub, points: cs, flagPx: it.c.px,
+      callout: [['flag price', fmtPx(it.c.px)], ['funding', `${Math.round(it.c.ann)}% ann.`],
+        ['open interest', fmtUSD(it.c.oi) + (it.oiD == null ? '' : ` ${sgn(it.oiD)}`)], ['24h price', sgn(it.c.d24)]] },
+    cfg: lineCfg(`${it.c.coin} price, last ${C.chartHours}h`, sub,
+      cs.map(x => hhmm(x.t)), cs.map(x => x.c))
+  };
 }
 async function sendItem(it, header) {
   const tag = it.type === 'cluster' ? LABEL.cluster : `${it.c.coin} · ${LABEL[it.type]}`;
   const caption = `${draft(it)}\n\n—\n${header ? header + ' · ' : ''}${tag} · ${utc(now)}`;
   try {
-    const cfg = await chartFor(it);
-    if (cfg) { await sendPhoto(await chartPng(cfg), caption); return; }
+    const ch = await chartFor(it);
+    if (ch) {
+      let png = await renderPng(ch.spec.kind === 'bars' ? svgBars(ch.spec) : svgLine(ch.spec));
+      if (!png) png = await chartPng(ch.cfg);
+      await sendPhoto(png, caption);
+      return;
+    }
   } catch (e) { console.error('Chart skipped:', e.message); }
   await sendText(caption);
 }
